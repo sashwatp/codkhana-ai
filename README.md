@@ -65,3 +65,7 @@ Each session runs inside the target repo's worktree and loads that repo's own `C
 ## Not in this version
 
 Opening pull requests, following CI or review feedback, webhooks (polling only), running commands such as tests during the read-only plan phase, multiple users.
+
+## License
+
+Copyright 2026 Sashwat Prakash. Licensed under the [Apache License, Version 2.0](LICENSE).
