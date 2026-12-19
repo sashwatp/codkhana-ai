@@ -12,8 +12,7 @@ const until = async (cond: () => boolean, what = "condition") => {
   throw new Error(`Timed out waiting for ${what}`);
 };
 
-function setup(agent?: (prompt: string, options: any) => Promise<string> | string) {
-  const store = new Store(":memory:");
+function setup(agent?: (prompt: string, options: any) => Promise<string> | string, store = new Store(":memory:")) {
   const issues = [{ number: 7, title: "Crash on save", body: "It crashes", url: "https://github.com/o/r/issues/7", author: "me" }];
   const comments: IssueComment[] = [];
   const posted: string[] = [];
@@ -210,13 +209,28 @@ describe("stopping, failing and restarting", () => {
     expect(t.session().error).toBeNull();
   });
 
-  it("marks mid-run sessions as interrupted after a restart", async () => {
+  it("resumes mid-run sessions by itself after a restart", async () => {
     const t = setup();
     const s = t.store.createSession({ repo: "o/r", issue_number: 1, issue_title: "x", issue_url: "u", issue_body: "", issue_author: "me" });
-    t.store.updateSession(s.id, { phase: "implementing", waiting: "question", claude_session_id: "c", worktree: "/tmp/wt" });
-    t.store.setGate(s.id, { kind: "question", payload: {} });
+    t.store.updateSession(s.id, { phase: "implementing", claude_session_id: "c", worktree: "/tmp/wt" });
+    const old = t.store.createSession({ repo: "o/r", issue_number: 2, issue_title: "y", issue_url: "u", issue_body: "", issue_author: "me" });
+    t.store.updateSession(old.id, { phase: "interrupted", prev_phase: "planning", claude_session_id: "d", worktree: "/tmp/wt" });
     t.orch.recover();
-    expect(t.store.getSession(s.id)).toMatchObject({ phase: "interrupted", prev_phase: "implementing", waiting: null, gate: null, status: "interrupted" });
+    await until(() => t.store.getSession(s.id)!.phase === "complete" && t.store.getSession(old.id)!.phase === "plan_review", "both resumed");
+    const run = t.prompts.find((p) => p.options.resume === "c")!;
+    expect(run.prompt).toContain("interrupted");
+    expect(run.options.permissionMode).toBe("acceptEdits");
+    const phases = t.store.listEvents(s.id).filter((e) => e.type === "phase").map((e) => e.data.phase);
+    expect(phases).toEqual(["interrupted", "implementing", "complete"]); // the restart stays visible in the activity log
+  });
+
+  it("leaves stopped and failed sessions alone after a restart", () => {
+    const t = setup();
+    const s = t.store.createSession({ repo: "o/r", issue_number: 1, issue_title: "x", issue_url: "u", issue_body: "", issue_author: "me" });
+    t.store.updateSession(s.id, { phase: "stopped", prev_phase: "implementing" });
+    t.orch.recover();
+    expect(t.store.getSession(s.id)!.phase).toBe("stopped");
+    expect(t.prompts).toHaveLength(0);
   });
 
   it("runs no more sessions at once than the limit", async () => {
@@ -226,5 +240,112 @@ describe("stopping, failing and restarting", () => {
     for (let n = 1; n <= 5; n++) await t.orch.createSession("o/r", { ...t.issues[0], number: n });
     await until(() => t.store.listSessions().every((s) => s.phase === "plan_review"), "all planned");
     expect(peak).toBe(2);
+  });
+});
+
+describe("questions that outlive the server", () => {
+  const ask = (q: string) => ({ questions: [{ question: q, options: [{ label: "sqlite" }, { label: "postgres" }] }] });
+
+  it("keeps a pending question across a shutdown and continues with an answer from GitHub", async () => {
+    const store = new Store(":memory:");
+    let signal: AbortSignal | undefined;
+    const before = setup(async (prompt, options) => {
+      if (prompt.includes("Phase: Plan")) return "plan\nNEEDS_TECH_DESIGN: no — x";
+      signal = options.abortController.signal;
+      await options.canUseTool("AskUserQuestion", ask("Which db?"));
+      return "Done.";
+    }, store);
+    await before.orch.createSession("o/r", before.issues[0]);
+    await until(() => before.session().phase === "plan_review");
+    before.orch.human(before.session().id, { type: "approve" }, "dashboard");
+    await until(() => before.session().waiting === "question", "question gate");
+    await until(() => before.posted.some((b) => b.includes("needs an answer")));
+
+    await before.orch.shutdown();
+    expect(signal!.aborted).toBe(true); // the agent was told to stop
+    expect(before.session()).toMatchObject({ phase: "implementing", waiting: "question", status: "needs_you" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(before.session().phase).toBe("implementing"); // the dying run changed nothing
+
+    // A new process on the same database.
+    const after = setup(undefined, store);
+    after.orch.recover();
+    const s = after.session();
+    expect(s).toMatchObject({ phase: "implementing", waiting: "question", status: "needs_you" });
+    expect(s.gate!.payload.questions[0].question).toBe("Which db?");
+    expect(after.prompts).toHaveLength(0); // nothing runs until the human answers
+
+    after.say("me", "sqlite please");
+    await after.poller.tick();
+    await until(() => after.session().phase === "complete", "complete");
+    const run = after.prompts[0];
+    expect(run.options.resume).toBe("claude-1");
+    expect(run.options.permissionMode).toBe("acceptEdits");
+    expect(run.prompt).toContain("Which db?");
+    expect(run.prompt).toContain("sqlite please");
+    expect(after.session()).toMatchObject({ waiting: null, gate: null });
+  });
+
+  it("takes the dashboard's structured answers for a question from before a restart", async () => {
+    const t = setup();
+    const s = t.store.createSession({ repo: "o/r", issue_number: 1, issue_title: "x", issue_url: "u", issue_body: "", issue_author: "me" });
+    t.store.updateSession(s.id, { phase: "planning", waiting: "question", claude_session_id: "c", worktree: "/tmp/wt" });
+    t.store.setGate(s.id, { kind: "question", payload: ask("Which db?") });
+    t.orch.recover();
+    expect(t.orch.human(s.id, { type: "text", text: "" }, "dashboard", { answers: { "Which db?": "postgres" } }).ok).toBe(true);
+    await until(() => t.session().phase === "plan_review");
+    expect(t.prompts[0].prompt).toContain("postgres");
+    expect(t.prompts[0].options.permissionMode).toBe("default"); // planning stays read-only
+  });
+
+  it("lets through, once, the exact command the human allowed after a restart", async () => {
+    const outcomes: any[] = [];
+    const t = setup(async (_p, options) => {
+      outcomes.push(await options.canUseTool("Bash", { command: "git push origin HEAD" }));
+      outcomes.push(await options.canUseTool("Bash", { command: "sudo make install" }));
+      outcomes.push(await options.canUseTool("Bash", { command: "sudo make install" })); // a second time: asks again
+      return "Done.";
+    });
+    const s = t.store.createSession({ repo: "o/r", issue_number: 1, issue_title: "x", issue_url: "u", issue_body: "", issue_author: "me" });
+    t.store.updateSession(s.id, { phase: "implementing", waiting: "permission", claude_session_id: "c", worktree: "/tmp/wt" });
+    t.store.setGate(s.id, { kind: "permission", payload: { tool: "Bash", summary: "sudo make install", reason: "wants to run a command as administrator", input: { command: "sudo make install" } } });
+    t.orch.recover();
+    expect(t.session().status).toBe("needs_you");
+
+    expect(t.orch.human(s.id, { type: "approve" }, "dashboard").ok).toBe(true);
+    await until(() => outcomes.length === 2 && t.session().waiting === "permission", "asked again");
+    expect(t.prompts[0].prompt).toContain("sudo make install");
+    expect(outcomes[0].behavior).toBe("deny");  // an allowance never unlocks what policy forbids
+    expect(outcomes[1].behavior).toBe("allow"); // the allowed command, without asking twice
+    t.orch.human(s.id, { type: "deny", text: "" }, "dashboard");
+    await until(() => t.session().phase === "complete");
+    expect(outcomes[2].behavior).toBe("deny");
+  });
+
+  it("tells the agent when the human declined a request from before a restart", async () => {
+    const t = setup();
+    const s = t.store.createSession({ repo: "o/r", issue_number: 1, issue_title: "x", issue_url: "u", issue_body: "", issue_author: "me" });
+    t.store.updateSession(s.id, { phase: "implementing", waiting: "permission", claude_session_id: "c", worktree: "/tmp/wt" });
+    t.store.setGate(s.id, { kind: "permission", payload: { tool: "Bash", summary: "sudo make install", reason: "r", input: { command: "sudo make install" } } });
+    t.orch.recover();
+    t.orch.human(s.id, { type: "deny", text: "no sudo" }, "dashboard");
+    await until(() => t.session().phase === "complete");
+    expect(t.prompts[0].prompt).toContain("declined");
+    expect(t.prompts[0].prompt).toContain("no sudo");
+  });
+
+  it("stops running agents on shutdown and picks them up again on the next start", async () => {
+    const store = new Store(":memory:");
+    let signal: AbortSignal | undefined;
+    const before = setup(async (_p, options) => { signal = options.abortController.signal; await new Promise(() => {}); return ""; }, store);
+    await before.orch.createSession("o/r", before.issues[0]);
+    await until(() => !!signal, "agent started");
+    await before.orch.shutdown(20);
+    expect(signal!.aborted).toBe(true);
+    expect(before.session().phase).toBe("planning");
+
+    const after = setup(undefined, store);
+    after.orch.recover();
+    await until(() => after.session().phase === "plan_review", "plan review");
   });
 });

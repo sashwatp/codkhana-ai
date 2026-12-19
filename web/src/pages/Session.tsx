@@ -63,7 +63,7 @@ function QuestionForm({ questions, onSubmit, busy }: { questions: any[]; onSubmi
 function eventLine(e: FactoryEvent): { cls: string; label: string; body?: string; code?: boolean } | null {
   const d = e.data ?? {};
   switch (e.type) {
-    case "phase": return { cls: "ev-phase", label: d.note ?? `Moved to ${String(d.phase).replace("_", " ")}`, body: d.error };
+    case "phase": return { cls: "ev-phase", label: d.note ?? (d.from === d.phase ? "Continued with your answer" : `Moved to ${String(d.phase).replace("_", " ")}`), body: d.error };
     case "text": return { cls: "ev-text", label: "Agent", body: d.text };
     case "tool": return { cls: "ev-tool", label: d.name, body: d.summary, code: true };
     case "denied": return { cls: "ev-denied", label: `Blocked ${d.tool}`, body: `${d.summary}\n${d.message}`, code: true };

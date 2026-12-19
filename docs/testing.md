@@ -28,7 +28,7 @@ Automated tests never use the network, the `gh` CLI, git, or a real agent.
 
 `test/logic.test.ts` covers the modules that decide things:
 
-- **State machine** – the short path (plan → approve → implement → complete); inserting a tech design when the plan asks for one or the human forces it; revisions returning to the same phase with the feedback; invalid events being rejected; stop, fail and interrupt remembering the previous phase and resume returning to it; follow-up messages after completion; the status shown on the board.
+- **State machine** – the short path (plan → approve → implement → complete); inserting a tech design when the plan asks for one or the human forces it; revisions returning to the same phase with the feedback; invalid events being rejected; stop, fail and interrupt remembering the previous phase and resume returning to it; a late answer continuing a running phase; follow-up messages after completion; the status shown on the board.
 - **Commands** – each slash command, `/revise` with multi-line feedback, plain text, and near-misses such as `/approved-ish`.
 - **Permission policy** – questions always reach the human; plan and design phases are read-only; pushes, pull-request commands and remote changes are always refused; ordinary work inside the worktree is allowed (including a commit message that merely contains the word "push"); sudo, piped downloads, deletes and edits outside the worktree, and MCP tools ask first.
 - **Plan parsing** – the `NEEDS_TECH_DESIGN` line in its formatting variants, and the default when it is missing.
@@ -57,7 +57,10 @@ What they cover:
 - A push is refused without involving the human; a risky command opens a permission request and a refusal is passed back with its reason.
 - Stopping a running session, a late finish of the stopped run changing nothing, and resuming in the same phase.
 - A failure is recorded with its message and can be retried.
-- After a restart, mid-run sessions become interrupted and their gates are cleared.
+- After a restart, mid-run and previously interrupted sessions resume by themselves; stopped and failed ones are left alone.
+- A pending question survives a shutdown and a new orchestrator on the same database; an answer from a GitHub comment or the dashboard's structured form continues the same conversation with the question and answer in the prompt.
+- A permission request allowed after a restart lets that exact command through once, asks again the second time, and never unlocks a command policy refuses; a refusal is passed on with its reason.
+- Shutdown aborts running agents without changing stored state, and the next start picks them up.
 - No more runs execute at once than the configured limit.
 
 ### Adding a flow test
@@ -88,7 +91,7 @@ Checklist:
 3. Approve. The session implements and reaches Complete.
 4. In the worktree: `git log` shows a commit in the repo's style, `npm test` passes, `git status` is clean.
 5. Nothing was pushed: `git remote get-url --push origin` prints `DISABLED_BY_CODKHANA_FACTORY`, and the bare remote has only `main`.
-6. Restart recovery: stop the server during implementation, start it again, confirm the session shows Interrupted, and resume it.
+6. Restart recovery: stop the server (Ctrl-C) during a run and start it again; the session resumes by itself and the activity log shows the interruption. To check a pending question, add an issue to `<home>/github.json` whose text asks the agent to ask you something first, restart while it waits, and answer afterwards.
 7. Dashboard: the board lanes, plan tabs, activity feed, follow-up form, Stop and Resume behave as expected.
 
 Delete the data folder to reset the demo.

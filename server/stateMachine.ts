@@ -16,7 +16,9 @@ export type MachineEvent =
   | { type: "stop" }
   | { type: "fail"; error: string }
   | { type: "interrupt" }
-  | { type: "resume" };
+  | { type: "resume" }
+  /** A human answered a question or permission request whose run is gone (the server restarted meanwhile). */
+  | { type: "answer"; text: string };
 
 export type Effect =
   | { type: "run"; kind: RunKind; text?: string }
@@ -63,6 +65,11 @@ export function transition(s: MachineState, e: MachineEvent): Transition | null 
     if (back === "queued") return to("planning", [{ type: "run", kind: "plan" }]);
     if (RUNNING.includes(back)) return to(back, [{ type: "run", kind: "resume" }]);
     return to(back); // was waiting for review: just go back to waiting
+  }
+
+  if (e.type === "answer") {
+    if (!RUNNING.includes(phase)) return null;
+    return to(phase, [{ type: "run", kind: "resume", text: e.text }]);
   }
 
   switch (phase) {

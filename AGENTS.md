@@ -30,7 +30,7 @@ Before saying a change is done: `npm test` and `npm run typecheck` must pass, an
 | `server/workspace.ts` | Tool-managed clones, one git worktree and branch per issue. |
 | `server/comments.ts`, `server/prompts.ts` | Issue comment text; prompt assembly and plan parsing. |
 | `server/db.ts` | SQLite store (`node:sqlite`): repos, sessions, events, gates, settings. |
-| `server/app.ts`, `server/index.ts` | HTTP API + live updates (SSE); startup wiring. |
+| `server/app.ts`, `server/index.ts`, `server/shutdown.ts` | HTTP API + live updates (SSE); startup wiring; stopping agents on Ctrl-C or `kill`. |
 | `prompts/*.md` | The agent's per-phase instructions. Read at run time, so edits apply to the next phase without a restart. |
 | `web/src` | React dashboard: `pages/Board.tsx`, `pages/Session.tsx`, `pages/Settings.tsx`, `api.ts`, `styles.css`. |
 | `scripts/demo.ts` | Demo mode wiring with a file-backed stand-in for GitHub. |
@@ -42,6 +42,7 @@ Before saying a change is done: `npm test` and `npm run typecheck` must pass, an
 - **Human input from the dashboard and from GitHub takes the same path**: `Orchestrator.human()`. Do not add a second route for one source.
 - **`stateMachine.ts`, `policy.ts` and `commands.ts` stay pure** (no I/O) so they can be tested exhaustively. Write the test first for changes there.
 - **Dependencies are injected** (`GitHub`, `Workspace`, `QueryFn`, `Exec`). Tests must not hit the network, run `gh`, or start a real agent; use the fakes in `test/flow.test.ts`.
+- **A restart must lose nothing.** State a session needs to continue lives in the database, not only in memory: pending gates are stored and answerable after a restart, and `recover()` resumes mid-run sessions. Shutdown leaves stored state untouched so a crash and a clean stop recover the same way.
 - **One session per (repo, issue).** A session's branch is never reset or deleted by the tool; deleting a session removes only its worktree.
 - **Every comment the factory posts starts with `MARKER`** (`server/config.ts`) so the poller ignores it. Build comments only in `comments.ts`.
 

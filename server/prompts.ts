@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Session } from "./db.ts";
+import type { Gate, Session } from "./db.ts";
 import type { Phase, RunKind } from "./stateMachine.ts";
 import type { Mode } from "./policy.ts";
 
@@ -36,13 +36,28 @@ export function buildPrompt(kind: RunKind, s: Session, text = "", comments = "")
     case "resume": {
       const phase: Phase = s.phase;
       const mode: Mode = phase === "implementing" ? "write" : "readonly";
+      // `text` is what a human decided while no run was alive to hear it (see answerNote).
+      const note = text ? `\n## Decided while you were stopped\n\n${text}\n` : "";
       if (!s.claude_session_id) {
         // Nothing to resume: the phase never really started, so start it properly.
-        return buildPrompt(phase === "planning" ? "plan" : phase === "designing" ? "design" : "implement", s, text, comments);
+        const fresh = buildPrompt(phase === "planning" ? "plan" : phase === "designing" ? "design" : "implement", s, "", comments);
+        return { mode: fresh.mode, prompt: fresh.prompt + note };
       }
-      return { mode, prompt: fill(load("resume"), { phase: phase === "planning" ? "plan" : phase === "designing" ? "tech design" : "implement" }) };
+      return { mode, prompt: fill(load("resume"), { phase: phase === "planning" ? "plan" : phase === "designing" ? "tech design" : "implement", note }) };
     }
   }
+}
+
+/** Tells a resumed agent what the human decided about a question or request that its previous run never heard back on. */
+export function answerNote(gate: Gate, a: { answers: Record<string, string> } | { allow: boolean; message?: string }): string {
+  if ("answers" in a) {
+    const lines = Object.entries(a.answers).map(([q, v]) => `- ${q}\n  Answer: ${v}`);
+    return `You asked the human a question and the run stopped before the answer reached you. Their answer:\n\n${lines.join("\n")}\n\nUse it as the answer to that question; do not ask it again.`;
+  }
+  const what = `You asked permission for this and the run stopped before the decision reached you:\n\n    ${String(gate.payload?.summary ?? "").replace(/\n/g, "\n    ")}\n\n`;
+  return a.allow
+    ? `${what}The human allowed it. If you still need it, run it exactly as you asked before.`
+    : `${what}The human declined it${a.message ? `: ${a.message}` : "."}\n\nCarry on without it.`;
 }
 
 /** Splits the plan document from its trailing NEEDS_TECH_DESIGN verdict. */

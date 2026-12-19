@@ -19,6 +19,8 @@ export interface RunInput {
   onSessionId: (id: string) => void;
   /** Blocks until a human answers in the dashboard or on GitHub. */
   ask: (kind: "question" | "permission", payload: any) => Promise<GateAnswer>;
+  /** One tool call a human already allowed, before a restart ended the run that asked. Goes through once without asking again. */
+  preapproved?: { tool: string; input: unknown };
 }
 
 const short = (s: unknown, n = 300) => {
@@ -38,6 +40,7 @@ function summarize(name: string, input: any, cwd = ""): string {
 }
 
 export async function runPhase(input: RunInput, queryFn: QueryFn = query as any): Promise<{ result: string; costUsd: number }> {
+  let allowed = input.preapproved;
   const options: Record<string, any> = {
     cwd: input.cwd,
     abortController: input.abort,
@@ -58,6 +61,11 @@ export async function runPhase(input: RunInput, queryFn: QueryFn = query as any)
         const a = await input.ask("question", { questions });
         const answers = "answers" in a ? a.answers : {};
         return { behavior: "allow", updatedInput: { ...toolInput, answers } };
+      }
+      // Only ever reached for calls policy would ask about, so an allowance cannot unlock what policy forbids.
+      if (allowed && allowed.tool === tool && JSON.stringify(allowed.input) === JSON.stringify(toolInput)) {
+        allowed = undefined;
+        return { behavior: "allow", updatedInput: toolInput };
       }
       const a = await input.ask("permission", { tool, summary: summarize(tool, toolInput, input.cwd), reason: d.reason, input: toolInput });
       if ("allow" in a && a.allow) return { behavior: "allow", updatedInput: toolInput };

@@ -117,7 +117,7 @@ Three more phases can be entered from the ones above and all remember where they
 
 - **stopped** – a human stopped it (from any phase except complete).
 - **failed** – a run threw an error (from queued or a running phase).
-- **interrupted** – the server restarted while a run was in progress.
+- **interrupted** – the server restarted while a run was in progress. Recovery resumes these on startup, so the phase is normally only visible in the activity log.
 
 `resume` returns a session to `prev_phase`. If that was a running phase, the run restarts in the same Claude conversation; if it was a review phase, the session simply waits again.
 
@@ -156,7 +156,14 @@ Calls the Claude Code runtime does not already allow reach `canUseTool`, which a
 
 ### Gates
 
-A gate is the one thing a running session is blocked on. Opening one stores it in the `gates` table, sets `waiting`, and (for questions) posts the question on the issue. The run's `canUseTool` call stays pending on an in-memory promise until `Orchestrator.human()` resolves it from the dashboard or a GitHub comment. Gates do not survive a restart: recovery clears them and marks the session interrupted.
+A gate is the one thing a running session is blocked on. Opening one stores it in the `gates` table, sets `waiting`, and (for questions) posts the question on the issue. The run's `canUseTool` call stays pending on an in-memory promise until `Orchestrator.human()` resolves it from the dashboard or a GitHub comment.
+
+Gates survive a restart. The stored gate and `waiting` are kept, so the session still shows as needing you, with no run alive and no run slot held. When the human answers a gate whose in-memory promise is gone, `human()` dispatches an `answer` event instead: the phase stays the same and a `resume` run starts in the same Claude conversation, with the question and the answer (or the permission decision) added to the prompt. An allowed permission request is also remembered for that one run, so the exact same tool call goes through once without asking again; it is only consulted for calls policy would ask about, never for ones it refuses.
+
+### Restart and shutdown
+
+- **Startup** (`Orchestrator.recover()`): sessions waiting on a gate are left waiting; other sessions in a running phase are marked interrupted and resumed straight away, as are sessions left interrupted earlier; queued sessions start. Resumed runs wait for a slot like any other. Stopped and failed sessions are left for the human.
+- **Shutdown** (`server/shutdown.ts`, on SIGINT or SIGTERM): the poller stops, `Orchestrator.shutdown()` aborts every run and waits up to five seconds for them to end, then the HTTP server and database close. Stored state is not changed, so a clean shutdown and a crash recover the same way. A second signal, or ten seconds, exits regardless.
 
 ## Human input
 
@@ -231,3 +238,5 @@ These are guardrails, not a sandbox: during implementation the agent runs comman
 - Plan and design phases cannot run commands that change anything, so the agent cannot run tests to reproduce a bug before the plan is approved.
 - A session ends at a local branch; opening pull requests and following CI or review feedback are not implemented.
 - Single operator; no accounts.
+- Resuming depends on the Claude transcript under `~/.claude/projects/`, which the factory does not own or back up; if Claude Code has cleaned up an old transcript, that session cannot continue its conversation.
+- While the server stays up, a session waiting on a question keeps its agent process and its run slot. Only after a restart does a waiting session hold neither.

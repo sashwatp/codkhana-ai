@@ -16,6 +16,7 @@ const { Workspace } = await import("../server/workspace.ts");
 const { Orchestrator } = await import("../server/orchestrator.ts");
 const { Poller } = await import("../server/poller.ts");
 const { buildApp } = await import("../server/app.ts");
+const { shutdownOnSignal } = await import("../server/shutdown.ts");
 const { DASHBOARD_URL, HOST, PORT } = await import("../server/config.ts");
 type GitHub = import("../server/github.ts").GitHub;
 
@@ -71,6 +72,7 @@ const poller = new Poller(store, gh, orch);
 const app = await buildApp({ store, gh, ws, orch, poller });
 store.addRepo(REPO, "factory");
 store.setSetting("pollSeconds", 15);
+shutdownOnSignal({ app, orch, poller, store });
 orch.recover();
 await app.listen({ port: PORT, host: HOST });
 poller.start();

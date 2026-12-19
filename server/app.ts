@@ -14,7 +14,8 @@ import { parseCommand } from "./commands.ts";
 export interface AppDeps { store: Store; gh: GitHub; ws: Workspace; orch: Orchestrator; poller: Poller }
 
 export async function buildApp({ store, gh, ws, orch, poller }: AppDeps) {
-  const app = Fastify({ logger: { level: "warn" } });
+  // The dashboard holds a live-updates connection open; without this, close() would wait on it forever.
+  const app = Fastify({ logger: { level: "warn" }, forceCloseConnections: true });
   
   // This server can start agents on this machine, so only this machine's own dashboard may talk to it.
   const LOCAL_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, "localhost:5173", "127.0.0.1:5173"]);

@@ -70,6 +70,8 @@ export class Store {
     this.db.exec(SCHEMA);
   }
 
+  close() { this.db.close(); }
+
   // repos
   listRepos(): Repo[] { return this.db.prepare("SELECT * FROM repos ORDER BY full_name").all() as any; }
   addRepo(fullName: string, label: string): Repo {

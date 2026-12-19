@@ -30,7 +30,8 @@ Queued → Planning → ⏸ Plan review → [Tech design → ⏸ Design review] 
 - **At plan review** you approve, ask for changes, or decide whether a tech design comes first (the agent recommends one way or the other).
 - **Implementing** is automatic. The agent only stops if it has a question for you or wants to do something risky (sudo, touching files outside its worktree).
 - **Complete** means the work is committed on `factory/issue-<n>-<slug>` in the factory's own clone. Nothing is pushed and no pull request is opened; the session page shows the `git fetch` command to bring the branch into your checkout. You can keep chatting with the agent from there.
-- Stopped, failed, or interrupted (server restarted) sessions resume in the same conversation with one click.
+- Stopped or failed sessions resume in the same conversation with one click.
+- **Switching the server off loses nothing.** Everything is stored in `~/.codkhana-factory/factory.db`. On the next start, sessions that were mid-run pick up where they stopped by themselves, and a question or permission request you had not answered is still waiting; your answer, whenever it comes, continues the same conversation. Ctrl-C stops the running agents before the server exits.
 
 ## Approving from GitHub
 

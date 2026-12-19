@@ -62,6 +62,14 @@ describe("state machine", () => {
     expect(review).toMatchObject({ phase: "plan_review", effects: [] });
   });
 
+  it("continues a running phase with an answer that outlived the run that asked", () => {
+    const t = transition(st("implementing"), { type: "answer", text: "use sqlite" })!;
+    expect(t.phase).toBe("implementing");
+    expect(t.effects).toEqual([{ type: "run", kind: "resume", text: "use sqlite" }]);
+    expect(transition(st("plan_review"), { type: "answer", text: "x" })).toBeNull();
+    expect(transition(st("complete"), { type: "answer", text: "x" })).toBeNull();
+  });
+
   it("accepts follow-up messages once complete", () => {
     const t = transition(st("complete"), { type: "message", text: "rename it" })!;
     expect(t.phase).toBe("implementing");

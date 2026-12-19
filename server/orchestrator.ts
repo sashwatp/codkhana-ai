@@ -6,7 +6,7 @@ import type { GitHub, Issue } from "./github.ts";
 import type { Workspace } from "./workspace.ts";
 import { transition, RUNNING, type Effect, type MachineEvent, type RunKind } from "./stateMachine.ts";
 import { runPhase, type GateAnswer, type QueryFn } from "./runner.ts";
-import { buildPrompt, parsePlan, systemPrompt } from "./prompts.ts";
+import { answerNote, buildPrompt, parsePlan, systemPrompt } from "./prompts.ts";
 import { buildComment } from "./comments.ts";
 import { MARKER } from "./config.ts";
 import type { Command } from "./commands.ts";
@@ -20,6 +20,10 @@ export class Orchestrator {
   readonly bus = new EventEmitter();
   private runs = new Map<string, AbortController>();
   private gates = new Map<string, (a: GateAnswer) => void>();
+  /** Gates answered "allow" after their run was gone: the next run may make that one call without asking again. */
+  private preapproved = new Map<string, { tool: string; input: unknown }>();
+  private tasks = new Set<Promise<void>>();
+  private closing = false;
   private active = 0;
   private waiters: (() => void)[] = [];
 
@@ -45,17 +49,45 @@ export class Orchestrator {
   private release() { this.active--; this.waiters.shift()?.(); }
 
   // ---- lifecycle ----------------------------------------------------------
-  /** On boot: anything that was mid-run when the server stopped can't still be running. */
+  /**
+   * On boot nothing can still be running. A session that was waiting on a question or permission keeps it and
+   * waits for the human (no run needed until they answer); every other mid-run session picks up where it stopped.
+   */
   recover() {
+    const note = "The server restarted. This session continues as soon as you answer.";
     for (const s of this.d.store.listSessions()) {
-      this.d.store.clearGate(s.id);
-      if (RUNNING.includes(s.phase)) {
-        this.d.store.updateSession(s.id, { waiting: null });
+      if (RUNNING.includes(s.phase) && s.waiting && s.gate) {
+        if (this.d.store.listEvents(s.id).at(-1)?.data?.text !== note) this.log(s.id, "note", { text: note });
+      } else if (RUNNING.includes(s.phase)) {
         this.dispatch(s.id, { type: "interrupt" });
+        this.autoResume(s.id);
+      } else if (s.phase === "interrupted") {
+        this.autoResume(s.id);
       } else if (s.phase === "queued") {
         this.dispatch(s.id, { type: "start" });
+      } else {
+        this.d.store.clearGate(s.id);
       }
     }
+  }
+  private autoResume(id: string) {
+    if (this.dispatch(id, { type: "resume" })) this.log(id, "note", { text: "Resumed automatically after a restart." });
+  }
+
+  /**
+   * Stops every running agent and waits (briefly) for them to let go. Stored state is left as it is, so the next
+   * start recovers it: pending questions stay pending, running phases resume.
+   */
+  async shutdown(graceMs = 5000) {
+    this.closing = true;
+    for (const abort of this.runs.values()) abort.abort();
+    this.runs.clear();
+    for (const resolve of this.gates.values()) resolve({ allow: false, message: "The server is shutting down." });
+    this.gates.clear();
+    this.waiters.splice(0).forEach((wake) => wake());
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.allSettled([...this.tasks]), new Promise((r) => { timer = setTimeout(r, graceMs); })]);
+    clearTimeout(timer);
   }
 
   async createSession(repo: string, issue: Issue): Promise<SessionView> {
@@ -86,7 +118,7 @@ export class Orchestrator {
   /** Applies one event to a session. Returns false if the event isn't valid right now. */
   dispatch(id: string, event: MachineEvent, context = ""): boolean {
     const s = this.d.store.getSession(id);
-    if (!s) return false;
+    if (!s || this.closing) return false;
     const t = transition({ phase: s.phase, prevPhase: s.prev_phase, needsDesign: !!s.needs_design }, event);
     if (!t) return false;
     this.d.store.updateSession(id, {
@@ -103,7 +135,12 @@ export class Orchestrator {
   private effect(id: string, e: Effect, context: string) {
     if (e.type === "abort") this.abortRun(id);
     else if (e.type === "comment") void this.comment(id, e.kind);
-    else void this.run(id, e.kind, e.text, context);
+    else {
+      const task = this.run(id, e.kind, e.text, context);
+      const done = () => { this.tasks.delete(task); };
+      this.tasks.add(task);
+      task.then(done, done);
+    }
   }
 
   private abortRun(id: string) {
@@ -131,6 +168,8 @@ export class Orchestrator {
     this.runs.get(id)?.abort();
     this.runs.set(id, abort);
     const mine = () => this.runs.get(id) === abort;
+    const preapproved = this.preapproved.get(id);
+    this.preapproved.delete(id);
     let held = false;
     try {
       if (this.active >= this.d.store.getSetting("concurrency", DEFAULTS.concurrency)) this.log(id, "note", { text: "Waiting for a free slot…" });
@@ -152,6 +191,7 @@ export class Orchestrator {
         onEvent: (type, data) => { if (mine()) this.log(id, type, data); },
         onSessionId: (sid) => { if (mine() && sid !== this.d.store.getSession(id)?.claude_session_id) this.d.store.updateSession(id, { claude_session_id: sid }); },
         ask: (gateKind, payload) => this.openGate(id, gateKind, payload),
+        preapproved,
       }, this.d.queryFn);
       if (!mine() || abort.signal.aborted) return;
 
@@ -200,6 +240,7 @@ export class Orchestrator {
   human(id: string, cmd: Command, source: Source, opts: { answers?: Record<string, string>; design?: boolean; author?: string } = {}): HumanResult {
     const s = this.d.store.getSession(id);
     if (!s) return { ok: false, error: "No such session." };
+    if (this.closing) return { ok: false, error: "The server is shutting down." };
     const record = (action: string, text?: string) => this.log(id, "human", { action, text, source, author: opts.author });
     const bad = (error: string): HumanResult => ({ ok: false, error });
 
@@ -215,13 +256,16 @@ export class Orchestrator {
         answers = Object.fromEntries((s.gate.payload.questions ?? []).map((q: any) => [q.question, cmd.text]));
       }
       record("answer", Object.values(answers).join(" · "));
-      return this.closeGate(id, { answers }) ? { ok: true } : bad("That question is no longer open.");
+      if (this.gates.has(id)) return this.closeGate(id, { answers }) ? { ok: true } : bad("That question is no longer open.");
+      return this.answerLater(id, answerNote(s.gate, { answers })) ? { ok: true } : bad("That question is no longer open.");
     }
-    if (s.waiting === "permission") {
+    if (s.waiting === "permission" && s.gate) {
       const allow = cmd.type === "approve";
       const message = cmd.type === "deny" || cmd.type === "text" ? cmd.text : undefined;
       record(allow ? "allow" : "deny", message);
-      return this.closeGate(id, { allow, message }) ? { ok: true } : bad("That request is no longer open.");
+      if (this.gates.has(id)) return this.closeGate(id, { allow, message }) ? { ok: true } : bad("That request is no longer open.");
+      if (allow) this.preapproved.set(id, { tool: s.gate.payload.tool, input: s.gate.payload.input });
+      return this.answerLater(id, answerNote(s.gate, { allow, message })) ? { ok: true } : bad("That request is no longer open.");
     }
 
     if (s.phase === "plan_review" || s.phase === "design_review") {
@@ -243,6 +287,11 @@ export class Orchestrator {
       return this.dispatch(id, { type: "message", text: cmd.text }) ? { ok: true } : bad("Could not send.");
     }
     return bad("This session isn't waiting for input right now.");
+  }
+
+  /** The run that asked is gone (the server restarted since), so the answer starts a new run in the same conversation. */
+  private answerLater(id: string, note: string): boolean {
+    return this.dispatch(id, { type: "answer", text: note });
   }
 
   resume(id: string): HumanResult {
