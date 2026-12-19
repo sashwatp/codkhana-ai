@@ -9,7 +9,8 @@ const load = (name: string) => readFileSync(join(DIR, `${name}.md`), "utf8"); //
 const fill = (tpl: string, vars: Record<string, string | number>) =>
   tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => String(vars[k] ?? ""));
 
-export const systemPrompt = () => load("system");
+/** `artifactsDir` is set when the owner lets sessions publish Claude artifacts. */
+export const systemPrompt = (artifactsDir?: string) => load("system") + (artifactsDir ? `\n${fill(load("artifacts"), { dir: artifactsDir })}` : "");
 
 const PLAN_TAIL = ", ending with the NEEDS_TECH_DESIGN line";
 

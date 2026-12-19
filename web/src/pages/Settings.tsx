@@ -24,6 +24,7 @@ export function SettingsPage() {
       await api.put("/api/settings", {
         concurrency: Number(f.get("concurrency")), pollSeconds: Number(f.get("pollSeconds")),
         allowedLogins: logins.split(/[,\s]+/).filter(Boolean),
+        artifacts: f.get("artifacts") === "on",
       });
       setSaved("Settings saved");
       setTimeout(() => setSaved(""), 2500);
@@ -81,6 +82,10 @@ export function SettingsPage() {
             <label>
               Seconds between GitHub checks
               <input name="pollSeconds" type="number" min={15} max={3600} defaultValue={settings.pollSeconds} />
+            </label>
+            <label className="check">
+              <span className="switch"><input name="artifacts" type="checkbox" defaultChecked={settings.artifacts} /> Let agents publish Claude artifacts</span>
+              <span className="help">For mocks and design boards. A session can publish a new page, private to your Claude account, from its own mock folder without asking; it asks before changing or reading your other artifacts. Off, sessions change nothing outside this computer except the issue comments.</span>
             </label>
             <div className="actions">
               <button className="btn">Save settings</button>

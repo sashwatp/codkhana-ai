@@ -102,6 +102,53 @@ describe("permission policy", () => {
   const cwd = "/data/worktrees/o__r/issue-1";
   const bash = (command: string, mode: "write" | "readonly" = "write") => decide(mode, "Bash", { command }, { cwd });
 
+  describe("publishing artifacts", () => {
+    const artifactsDir = "/data/artifacts/o__r/issue-1";
+    const on = { cwd, artifactsDir };
+    const page = `${artifactsDir}/mock.html`;
+
+    it("lets the agent write mock pages in its artifacts folder, even in read-only phases", () => {
+      expect(decide("readonly", "Write", { file_path: page }, on).action).toBe("allow");
+      expect(decide("readonly", "Edit", { file_path: page }, on).action).toBe("allow");
+      expect(decide("write", "Write", { file_path: page }, on).action).toBe("allow");
+      expect(decide("readonly", "Write", { file_path: `${cwd}/a.ts` }, on).action).toBe("deny"); // the repo stays read-only
+      expect(decide("readonly", "Write", { file_path: `${artifactsDir}/../../x.html` }, on).action).toBe("deny");
+    });
+    const mcp = (name: string) => `mcp__claude-artifacts__${name}`;
+    it("publishes a new page without asking, in any phase", () => {
+      expect(decide("readonly", mcp("publish_files"), { slug: "client-assigned", files: [{ as: "index.html", uri: "artifact-file://x/y" }], title: "Mock" }, on).action).toBe("allow");
+      expect(decide("write", mcp("publish_version"), { title: "Mock", content: "<!DOCTYPE html>" }, on).action).toBe("allow");
+      expect(decide("readonly", "Artifact", { file_path: page, title: "Mock" }, on).action).toBe("allow");
+      expect(decide("readonly", mcp("guide"), { topic: "pages" }, on).action).toBe("allow");
+      expect(decide("readonly", "Artifact", { action: "quickstart" }, on).action).toBe("allow");
+    });
+    it("asks before changing a page that exists, or reading and deleting the owner's artifacts", () => {
+      expect(decide("write", mcp("publish_files"), { slug: "abc", base_version: "v1", files: [] }, on)).toEqual({ action: "ask", reason: "wants to change the existing artifact abc" });
+      expect(decide("write", mcp("publish_version"), { slug: "abc", content: "x" }, on).action).toBe("ask");
+      expect(decide("readonly", mcp("edit_version"), { slug: "abc", base_version: "v1", edits: [] }, on).action).toBe("ask");
+      expect(decide("readonly", mcp("list_artifacts"), {}, on).action).toBe("ask");
+      expect(decide("write", mcp("read_artifact"), { slug: "abc" }, on).action).toBe("ask");
+      expect(decide("write", mcp("delete_artifact"), { slug: "abc" }, on).action).toBe("ask");
+      expect(decide("write", "Artifact", { file_path: page, url: "https://claude.ai/artifact/abc" }, on).action).toBe("ask");
+      expect(decide("readonly", "Artifact", { action: "list" }, on).action).toBe("ask");
+      expect(decide("write", "ArtifactData", {}, on).action).toBe("ask");
+    });
+    it("refuses artifact tools while the setting is off", () => {
+      expect(decide("write", mcp("publish_files"), { files: [] }, { cwd }).action).toBe("deny");
+      expect(decide("readonly", mcp("publish_version"), { content: "x" }, { cwd }).action).toBe("deny");
+      expect(decide("write", "Artifact", { file_path: page }, { cwd }).action).toBe("deny");
+      expect(decide("readonly", "Write", { file_path: page }, { cwd }).action).toBe("deny");
+      expect(decide("write", "mcp__other__tool", {}, on).action).toBe("ask"); // other external tools are unaffected
+    });
+  });
+
+  it("asks before tools that reach outside the session", () => {
+    for (const tool of ["RemoteTrigger", "CronCreate", "PushNotification", "SavePlugin", "SendMessage"]) {
+      expect(decide("write", tool, {}, { cwd }).action).toBe("ask");
+      expect(decide("readonly", tool, {}, { cwd }).action).toBe("deny");
+    }
+  });
+
   it("routes questions to the human in every mode", () => {
     expect(decide("readonly", "AskUserQuestion", {}, { cwd }).action).toBe("question");
     expect(decide("write", "AskUserQuestion", {}, { cwd }).action).toBe("question");

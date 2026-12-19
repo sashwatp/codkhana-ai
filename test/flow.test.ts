@@ -40,7 +40,7 @@ function setup(agent?: (prompt: string, options: any) => Promise<string> | strin
   };
   const ws: any = {
     prepare: async () => ({ worktree: "/tmp/wt", branch: "factory/issue-7-crash-on-save", baseRef: "origin/main" }),
-    remove: async () => {}, cloneDir: () => "/tmp/clone",
+    remove: async () => {}, cloneDir: () => "/tmp/clone", artifactsDir: () => "/tmp/artifacts/issue-7",
   };
   const orch = new Orchestrator({ store, gh, ws, dashboardUrl: "http://localhost:4317", queryFn });
   const poller = new Poller(store, gh, orch);
@@ -131,6 +131,72 @@ describe("issue to implementation", () => {
     expect(t.orch.human(t.session().id, { type: "text", text: "rename it" }, "github").ok).toBe(false);
     expect(t.orch.human(t.session().id, { type: "text", text: "rename it" }, "dashboard").ok).toBe(true);
     await until(() => t.session().phase === "complete" && t.prompts.at(-1)!.prompt === "rename it");
+  });
+});
+
+describe("publishing artifacts", () => {
+  const page = "/tmp/artifacts/issue-7/mock.html";
+  const tool = "mcp__claude-artifacts__publish_files";
+  const publish = { title: "Mock", files: [{ as: "index.html", path: page }] };
+
+  it("is off unless the owner turns it on", async () => {
+    let outcome: any;
+    const t = setup(async (_p, options) => { outcome = await options.canUseTool(tool, publish); return "plan\nNEEDS_TECH_DESIGN: no — x"; });
+    await t.orch.createSession("o/r", t.issues[0]);
+    await until(() => t.session().phase === "plan_review");
+    const { options } = t.prompts[0];
+    expect(outcome.behavior).toBe("deny");
+    expect(options.env).toBeUndefined();
+    expect(options.disallowedTools).toEqual(["Write", "Edit", "NotebookEdit"]);
+    expect(options.systemPrompt.append).not.toContain("/tmp/artifacts");
+  });
+
+  it("gives sessions the artifact tool and a mock folder once turned on", async () => {
+    const outcomes: any[] = [];
+    const t = setup(async (_p, options) => {
+      outcomes.push(await options.canUseTool("Write", { file_path: page, content: "<html>" }));
+      outcomes.push(await options.canUseTool("Write", { file_path: "/tmp/wt/src/a.ts", content: "x" }));
+      outcomes.push(await options.canUseTool(tool, publish));
+      return "plan\nNEEDS_TECH_DESIGN: no — x";
+    });
+    t.store.setSetting("artifacts", true);
+    await t.orch.createSession("o/r", t.issues[0]);
+    await until(() => t.session().phase === "plan_review");
+    const { options } = t.prompts[0];
+    expect(outcomes.map((o) => o.behavior)).toEqual(["allow", "deny", "allow"]); // mock file yes, repo file no, publish yes
+    expect(options.env.CLAUDE_CODE_ARTIFACT).toBe("1");
+    expect(options.additionalDirectories).toEqual(["/tmp/artifacts/issue-7"]);
+    expect(options.disallowedTools).toEqual(["NotebookEdit"]);
+    expect(options.permissionMode).toBe("default");
+    expect(options.systemPrompt.append).toContain("/tmp/artifacts/issue-7");
+  });
+});
+
+describe("policy applies to every tool call, not only the ones Claude Code asks about", () => {
+  const verdicts = async (artifacts: boolean) => {
+    const seen: Record<string, string> = {};
+    const t = setup(async (_p, options) => {
+      const hook = options.hooks.PreToolUse[0].hooks[0];
+      const ask = async (name: string, tool_name: string, tool_input: any) => { seen[name] = (await hook({ tool_name, tool_input })).hookSpecificOutput?.permissionDecision ?? "pass"; };
+      await ask("read", "Read", { file_path: "/tmp/wt/a.ts" });
+      await ask("bash", "Bash", { command: "npm install" });
+      await ask("list", "Artifact", { action: "list" });
+      await ask("publish", "Artifact", { file_path: "/tmp/artifacts/issue-7/mock.html" });
+      await ask("question", "AskUserQuestion", { questions: [] });
+      return "plan\nNEEDS_TECH_DESIGN: no — x";
+    });
+    t.store.setSetting("artifacts", artifacts);
+    await t.orch.createSession("o/r", t.issues[0]);
+    await until(() => t.session().phase === "plan_review");
+    return { seen, denied: t.store.listEvents(t.session().id).filter((e) => e.type === "denied").map((e) => e.data.tool) };
+  };
+
+  it("refuses outright what policy forbids, and sends what needs a human to the permission check", async () => {
+    const on = await verdicts(true);
+    expect(on.seen).toEqual({ read: "pass", bash: "deny", list: "ask", publish: "pass", question: "pass" });
+    expect(on.denied).toEqual(["Bash"]); // refusals show in the activity feed
+    const off = await verdicts(false);
+    expect(off.seen).toMatchObject({ list: "deny", publish: "deny" });
   });
 });
 

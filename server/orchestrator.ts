@@ -186,8 +186,9 @@ export class Orchestrator {
       }
       const phase = s.phase;
       const { prompt, mode } = buildPrompt(kind, s, text, context);
+      const artifactsDir = this.d.store.getSetting("artifacts", false) ? this.d.ws.artifactsDir(s.repo, s.issue_number) : undefined;
       const { result, costUsd } = await runPhase({
-        mode, cwd: s.worktree!, prompt, systemAppend: systemPrompt(), resume: s.claude_session_id, abort,
+        mode, cwd: s.worktree!, prompt, systemAppend: systemPrompt(artifactsDir), artifactsDir, resume: s.claude_session_id, abort,
         onEvent: (type, data) => { if (mine()) this.log(id, type, data); },
         onSessionId: (sid) => { if (mine() && sid !== this.d.store.getSession(id)?.claude_session_id) this.d.store.updateSession(id, { claude_session_id: sid }); },
         ask: (gateKind, payload) => this.openGate(id, gateKind, payload),

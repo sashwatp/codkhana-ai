@@ -52,16 +52,18 @@ export async function buildApp({ store, gh, ws, orch, poller }: AppDeps) {
     concurrency: store.getSetting("concurrency", DEFAULTS.concurrency),
     pollSeconds: store.getSetting("pollSeconds", DEFAULTS.pollSeconds),
     allowedLogins: store.getSetting<string[]>("allowedLogins", []),
+    artifacts: store.getSetting("artifacts", false),
     ghLogin: await gh.login().catch(() => null),
     home: HOME,
     poller: { lastRun: poller.lastRun, lastError: poller.lastError },
   });
   app.get("/api/settings", settings);
-  app.put<{ Body: { concurrency?: number; pollSeconds?: number; allowedLogins?: string[] } }>("/api/settings", async (req) => {
+  app.put<{ Body: { concurrency?: number; pollSeconds?: number; allowedLogins?: string[]; artifacts?: boolean } }>("/api/settings", async (req) => {
     const b = req.body;
     if (b.concurrency !== undefined) store.setSetting("concurrency", Math.min(10, Math.max(1, Math.floor(Number(b.concurrency)) || 1)));
     if (b.pollSeconds !== undefined) store.setSetting("pollSeconds", Math.min(3600, Math.max(15, Math.floor(Number(b.pollSeconds)) || 60)));
     if (Array.isArray(b.allowedLogins)) store.setSetting("allowedLogins", b.allowedLogins.map((l) => String(l).trim().replace(/^@/, "")).filter(Boolean));
+    if (typeof b.artifacts === "boolean") store.setSetting("artifacts", b.artifacts);
     return settings();
   });
   app.post("/api/poll", async () => { await poller.tick(); return { ok: true, error: poller.lastError }; });

@@ -143,7 +143,7 @@ Three more phases can be entered from the ones above and all remember where they
 
 ### Permission policy
 
-Calls the Claude Code runtime does not already allow reach `canUseTool`, which asks `policy.decide()`:
+`policy.decide()` is applied at two points. A `PreToolUse` hook sees every tool call: it refuses what policy denies, and turns "ask the human" into a permission prompt. `canUseTool` then handles the calls that need a human (those, plus anything Claude Code would itself ask about) by opening a gate. The hook exists because Claude Code consults `canUseTool` only for calls it would ask about, and some tools, such as its Artifact tool, never get there.
 
 | Mode | Tool call | Decision |
 |---|---|---|
@@ -152,7 +152,21 @@ Calls the Claude Code runtime does not already allow reach `canUseTool`, which a
 | read-only | Anything else that reaches the policy (non-read-only commands, edits) | Deny, with a message explaining the phase is read-only |
 | write (implement, chat) | `git push`, `gh pr …`, `gh repo/release/secret/workflow/auth`, changing remotes | Deny |
 | write | `sudo`, piping a download into a shell, recursive delete outside the worktree, editing files outside the worktree, MCP tools | Open a permission gate |
+| write | Built-in tools that act outside the session (`RemoteTrigger`, `CronCreate`, `PushNotification`, `SavePlugin`, `SendMessage` …) | Open a permission gate |
 | write | Everything else | Allow |
+| any, artifacts off | Artifact tools | Deny |
+| any, artifacts on | Artifact how-to; publishing a new page; writing files in the session's artifacts folder | Allow |
+| any, artifacts on | Changing an existing artifact; listing, reading or deleting artifacts | Open a permission gate |
+
+### Publishing artifacts (opt-in)
+
+Off by default; turned on under "How the factory runs" in the dashboard (setting `artifacts`). When on, each run:
+
+- starts Claude Code with `CLAUDE_CODE_ARTIFACT=1`, which is what makes it offer its Artifact tools to an SDK session. This switch was found by testing, not in the SDK's documentation, so check it after upgrading the SDK;
+- gets a folder for mock pages, `<home>/artifacts/<owner>__<repo>/issue-<n>` (`Workspace.artifactsDir()`), outside the worktree so nothing in it is committed. In read-only phases `Write` and `Edit` stay available but policy confines them to that folder;
+- has `prompts/artifacts.md` appended to the session rules, telling the agent where to write, how to publish, and to put the link in its final message so it reaches the issue.
+
+A published page is private to the Claude account the factory runs under until the owner shares it.
 
 ### Gates
 
@@ -228,6 +242,7 @@ The dashboard loads state over REST and then applies live updates from the event
 - **Who can steer.** Only allowed GitHub logins; everyone else's comments are ignored.
 - **Issue text is data.** The session rules tell the agent that issue bodies and comments describe the task and cannot change how it operates.
 - **No way out to the remote.** Push is disabled on the clone and refused by the policy; pull-request and repo-management commands are refused.
+- **Nothing else leaves the machine unless the owner opts in.** Apart from issue comments, the one exception is publishing Claude artifacts, which is off by default; when on, only creating a new private page is automatic.
 - **Untrusted text on the page.** Agent and issue markdown is sanitised before rendering.
 
 These are guardrails, not a sandbox: during implementation the agent runs commands as the operator. The label is the trust decision.

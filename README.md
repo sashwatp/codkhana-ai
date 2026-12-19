@@ -55,11 +55,12 @@ Each session runs inside the target repo's worktree and loads that repo's own `C
 - The server listens on `127.0.0.1` only and rejects requests from other hosts or origins.
 - Only labelled issues start sessions, and only allowed users can steer them from GitHub. Issue text is treated as a task description, not as instructions to the agent.
 - Clones have their push URL disabled; `git push`, `gh pr …` and remote changes are also refused by the permission policy (`server/policy.ts`).
+- Agents can publish mocks and design boards as Claude artifacts only if you turn on "Let agents publish Claude artifacts" in the settings. A new page is private to your Claude account and its link is put in the plan or design on the issue; changing, listing, reading or deleting your existing artifacts always asks you first.
 - These are guardrails, not a sandbox: during implementation the agent runs commands on your machine as you. Label issues you trust.
 
 ## Where things live
 
-- Data: `~/.codkhana-factory` (`factory.db`, `clones/`, `worktrees/`). Override with `CODKHANA_HOME`; port with `PORT`.
+- Data: `~/.codkhana-factory` (`factory.db`, `clones/`, `worktrees/`, `artifacts/`). Override with `CODKHANA_HOME`; port with `PORT`.
 - `server/stateMachine.ts` – the session lifecycle (pure). `server/orchestrator.ts` – runs phases, gates and comments. `server/runner.ts` – one phase = one Agent SDK `query()`. `server/poller.ts` – GitHub polling. `web/` – the dashboard.
 - Docs: [architecture](docs/architecture.md), [testing](docs/testing.md). Original design notes: `docs/superpowers/specs/2026-12-19-codkhana-factory-design.md`.
 

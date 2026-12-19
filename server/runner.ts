@@ -19,6 +19,8 @@ export interface RunInput {
   onSessionId: (id: string) => void;
   /** Blocks until a human answers in the dashboard or on GitHub. */
   ask: (kind: "question" | "permission", payload: any) => Promise<GateAnswer>;
+  /** Set when sessions may publish Claude artifacts: this session's folder for mock pages. */
+  artifactsDir?: string;
   /** One tool call a human already allowed, before a restart ended the run that asked. Goes through once without asking again. */
   preapproved?: { tool: string; input: unknown };
 }
@@ -47,10 +49,31 @@ export async function runPhase(input: RunInput, queryFn: QueryFn = query as any)
     settingSources: ["project"], // the target repo's own CLAUDE.md, rules and skills; not the user's personal setup
     systemPrompt: { type: "preset", preset: "claude_code", append: input.systemAppend },
     permissionMode: input.mode === "write" ? "acceptEdits" : "default",
-    ...(input.mode === "readonly" ? { disallowedTools: ["Write", "Edit", "NotebookEdit"] } : {}),
+    // Read-only phases lose the edit tools outright. With artifacts on they keep Write and Edit so a mock page can
+    // be written, and policy confines those to the artifacts folder.
+    ...(input.mode === "readonly" ? { disallowedTools: input.artifactsDir ? ["NotebookEdit"] : ["Write", "Edit", "NotebookEdit"] } : {}),
+    // CLAUDE_CODE_ARTIFACT is what makes Claude Code offer its Artifact tools to an SDK session.
+    ...(input.artifactsDir ? { env: { ...process.env, CLAUDE_CODE_ARTIFACT: "1" }, additionalDirectories: [input.artifactsDir] } : {}),
     ...(input.resume ? { resume: input.resume } : {}),
+    // Claude Code only consults canUseTool for calls it would itself ask about; some tools (its Artifact tool, for
+    // one) never get there. This hook sees every call, so policy's refusals and "ask the human" always apply:
+    // a refusal ends here, and "ask" sends the call to canUseTool below, which opens the gate.
+    hooks: {
+      PreToolUse: [{
+        hooks: [async (h: { tool_name?: string; tool_input?: Record<string, unknown> }) => {
+          const tool = String(h.tool_name ?? "");
+          const d = decide(input.mode, tool, h.tool_input ?? {}, { cwd: input.cwd, artifactsDir: input.artifactsDir });
+          if (d.action === "deny") {
+            input.onEvent("denied", { tool, summary: summarize(tool, h.tool_input, input.cwd), message: d.message });
+            return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.message } };
+          }
+          if (d.action === "ask") return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: d.reason } };
+          return {};
+        }],
+      }],
+    },
     canUseTool: async (tool: string, toolInput: Record<string, unknown>, ctx: { blockedPath?: string } = {}) => {
-      const d = decide(input.mode, tool, toolInput, { cwd: input.cwd, blockedPath: ctx.blockedPath });
+      const d = decide(input.mode, tool, toolInput, { cwd: input.cwd, blockedPath: ctx.blockedPath, artifactsDir: input.artifactsDir });
       if (d.action === "allow") return { behavior: "allow", updatedInput: toolInput };
       if (d.action === "deny") {
         input.onEvent("denied", { tool, summary: summarize(tool, toolInput, input.cwd), message: d.message });

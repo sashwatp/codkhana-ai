@@ -62,6 +62,8 @@ What they cover:
 - A permission request allowed after a restart lets that exact command through once, asks again the second time, and never unlocks a command policy refuses; a refusal is passed on with its reason.
 - Shutdown aborts running agents without changing stored state, and the next start picks them up.
 - No more runs execute at once than the configured limit.
+- Publishing artifacts: off by default (tool refused, edit tools removed in read-only phases, no mention in the prompt); once on, the run gets the artifact switch, the mock folder and the prompt section, may write there but not in the repo, and may publish a new page.
+- The pre-tool hook applies policy to calls Claude Code would not ask about: refusals are recorded, calls needing a human are sent to the permission check, everything else passes.
 
 ### Adding a flow test
 

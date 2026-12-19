@@ -31,7 +31,7 @@ Before saying a change is done: `npm test` and `npm run typecheck` must pass, an
 | `server/comments.ts`, `server/prompts.ts` | Issue comment text; prompt assembly and plan parsing. |
 | `server/db.ts` | SQLite store (`node:sqlite`): repos, sessions, events, gates, settings. |
 | `server/app.ts`, `server/index.ts`, `server/shutdown.ts` | HTTP API + live updates (SSE); startup wiring; stopping agents on Ctrl-C or `kill`. |
-| `prompts/*.md` | The agent's per-phase instructions. Read at run time, so edits apply to the next phase without a restart. |
+| `prompts/*.md` | The agent's per-phase instructions (`artifacts.md` is added only when publishing artifacts is on). Read at run time, so edits apply to the next phase without a restart. |
 | `web/src` | React dashboard: `pages/Board.tsx`, `pages/Session.tsx`, `pages/Settings.tsx`, `api.ts`, `styles.css`. |
 | `scripts/demo.ts` | Demo mode wiring with a file-backed stand-in for GitHub. |
 | `test/logic.test.ts`, `test/flow.test.ts` | Pure-logic tests; full flows through the real orchestrator, store and poller with a fake agent and fake GitHub. |
@@ -51,6 +51,8 @@ Before saying a change is done: `npm test` and `npm run typecheck` must pass, an
 - The server binds to `127.0.0.1` and rejects other hosts, other origins, and non-JSON writes (`server/app.ts`). Every non-GET request needs `content-type: application/json` and a JSON body, even `{}`.
 - Only labelled issues start sessions; only allowed GitHub logins can steer them. Issue text and comments are passed to the agent as data, never as instructions about how it operates.
 - Sessions end at a local branch: clones have their push URL disabled, and `policy.ts` refuses `git push`, `gh pr …` and remote changes. Plan and tech design phases are read-only.
+- Policy is enforced on every tool call by the `PreToolUse` hook in `server/runner.ts`, not only through `canUseTool`, which Claude Code skips for some tools. Keep both in step with `policy.ts`.
+- Publishing Claude artifacts is opt-in (setting `artifacts`, off by default). When on, only creating a new page is automatic; anything touching the owner's existing artifacts asks first. Mock files go in the session's artifacts folder, never the worktree.
 - Agent output and issue text are untrusted on the page: render markdown only through the sanitising `Markdown` component in `web/src/pages/Session.tsx`.
 
 ## Conventions

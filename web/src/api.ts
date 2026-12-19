@@ -11,7 +11,7 @@ export interface Session {
 export interface FactoryEvent { id: number; session_id: string; ts: string; type: string; data: any }
 export interface Repo { id: number; full_name: string; label: string; enabled: number }
 export interface Settings {
-  concurrency: number; pollSeconds: number; allowedLogins: string[]; ghLogin: string | null; home: string;
+  concurrency: number; pollSeconds: number; allowedLogins: string[]; artifacts: boolean; ghLogin: string | null; home: string;
   poller: { lastRun: string | null; lastError: string | null };
 }
 export type Update = { kind: "session"; session: Session } | { kind: "event"; event: FactoryEvent } | { kind: "deleted"; id: string };

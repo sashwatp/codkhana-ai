@@ -11,6 +11,12 @@ export class Workspace {
   constructor(private home: string, private run: Exec = exec) {}
 
   cloneDir(repo: string) { return join(this.home, "clones", repo.replace("/", "__")); }
+  /** Where a session writes mock pages it publishes as artifacts: outside the worktree, so never committed. */
+  artifactsDir(repo: string, issueNumber: number) {
+    const dir = join(this.home, "artifacts", repo.replace("/", "__"), `issue-${issueNumber}`);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  }
 
   /** git commands on one clone must not overlap (worktree add takes a lock). */
   private serial<T>(repo: string, fn: () => Promise<T>): Promise<T> {
