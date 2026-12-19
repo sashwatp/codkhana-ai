@@ -1,6 +1,6 @@
 # Working on Codkhana Factory
 
-A locally hosted dashboard that takes GitHub issues from issue to implementation: it watches repos, starts a Claude agent session per labelled issue, pauses for human approval of the plan (and a tech design when needed), then implements on a local branch. `README.md` describes the product; `docs/superpowers/specs/` holds the original design.
+A locally hosted dashboard that takes GitHub issues from issue to implementation: it watches repos, starts a Claude agent session per labelled issue, pauses for human approval of the plan (and a tech design when needed), then implements on a local branch. `README.md` describes the product, `docs/architecture.md` how it works, `docs/testing.md` how it is tested; `docs/superpowers/specs/` holds the original design.
 
 ## Commands
 

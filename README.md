@@ -60,7 +60,7 @@ Each session runs inside the target repo's worktree and loads that repo's own `C
 
 - Data: `~/.codkhana-factory` (`factory.db`, `clones/`, `worktrees/`). Override with `CODKHANA_HOME`; port with `PORT`.
 - `server/stateMachine.ts` – the session lifecycle (pure). `server/orchestrator.ts` – runs phases, gates and comments. `server/runner.ts` – one phase = one Agent SDK `query()`. `server/poller.ts` – GitHub polling. `web/` – the dashboard.
-- Design notes: `docs/superpowers/specs/2026-12-19-codkhana-factory-design.md`.
+- Docs: [architecture](docs/architecture.md), [testing](docs/testing.md). Original design notes: `docs/superpowers/specs/2026-12-19-codkhana-factory-design.md`.
 
 ## Not in this version
 
